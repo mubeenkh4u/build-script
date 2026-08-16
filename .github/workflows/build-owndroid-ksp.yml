@@ -15,15 +15,18 @@ jobs:
           repository: BinTianqi/OwnDroid
           ref: v8.2
           path: OwnDroid
-      - name: Apply KSP backend patch
-        run: cd OwnDroid && git apply ../owndroid-ksp.patch
+      - name: Install patched backend
+        run: |
+          D=OwnDroid/app/src/main/java/com/bintianqi/owndroid/feature/applications
+          cp patched/ManagedConfigurationModel.kt "$D/ManagedConfigurationModel.kt"
+          cp patched/ManagedConfigurationViewModel.kt "$D/ManagedConfigurationViewModel.kt"
       - name: Expose nested KSP policies in UI
         run: |
           python3 - <<'PY'
           from pathlib import Path
           p=Path('OwnDroid/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationScreen.kt')
           s=p.read_text()
-          s=s.replace('val displayRestrictions = restrictions.filter {', 'val displayRestrictions = flattenManagedRestrictions(restrictions).filter {')
+          s=s.replace('val displayRestrictions = restrictions.filter {','val displayRestrictions = flattenManagedRestrictions(restrictions).filter {')
           s=s.replace('is AppRestriction.MultiSelectItem -> R.drawable.check_box_fill0\n                    }','is AppRestriction.MultiSelectItem -> R.drawable.check_box_fill0\n                        else -> R.drawable.abc_fill0\n                    }')
           s=s.replace('''is AppRestriction.MultiSelectItem -> entry.value?.joinToString(\n                                limit = 30\n                            )\n                        }''','''is AppRestriction.MultiSelectItem -> entry.value?.joinToString(\n                                limit = 30\n                            )\n                            else -> null\n                        }''')
           s=s.replace('''            is AppRestriction.MultiSelectItem -> restriction.value?.let {\n                specifyValue = true\n            }\n        }''','''            is AppRestriction.MultiSelectItem -> restriction.value?.let {\n                specifyValue = true\n            }\n            else -> Unit\n        }''')
