@@ -1,0 +1,60 @@
+name: Build OwnDroid KSP
+on:
+  workflow_dispatch:
+  push:
+    branches: [owndroid-ksp-build]
+    paths:
+      - 'owndroid-ksp.patch'
+      - '.github/workflows/build-owndroid-ksp.yml'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout OwnDroid v8.2
+        uses: actions/checkout@v4
+        with:
+          repository: BinTianqi/OwnDroid
+          ref: v8.2
+          path: OwnDroid
+      - name: Apply KSP backend patch
+        run: cd OwnDroid && git apply ../owndroid-ksp.patch
+      - name: Expose nested KSP leaf policies in UI
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('OwnDroid/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationScreen.kt')
+          s=p.read_text()
+          s=s.replace('val displayRestrictions = restrictions.filter {', 'val displayRestrictions = flattenManagedRestrictions(restrictions).filter {')
+          s=s.replace('''                        is AppRestriction.MultiSelectItem -> R.drawable.check_box_fill0\n                    }''','''                        is AppRestriction.MultiSelectItem -> R.drawable.check_box_fill0\n                        else -> R.drawable.abc_fill0\n                    }''')
+          s=s.replace('''                            is AppRestriction.MultiSelectItem -> entry.value?.joinToString(\n                                limit = 30\n                            )\n                        }''','''                            is AppRestriction.MultiSelectItem -> entry.value?.joinToString(\n                                limit = 30\n                            )\n                            else -> null\n                        }''')
+          marker='''            is AppRestriction.MultiSelectItem -> restriction.value?.let {\n                specifyValue = true\n            }\n        }'''
+          s=s.replace(marker, marker[:-2] + '''\n            else -> Unit\n        }''')
+          marker2='''            is AppRestriction.MultiSelectItem -> itemsIndexed(\n                multiSelectList, { _, v -> v.value }\n            ) { index, entry ->'''
+          # This when needs an else after the MultiSelect block. Insert immediately before the following item block.
+          needle='''                }\n            }\n        }\n        item {\n            Row('''
+          s=s.replace(needle, '''                }\n            }\n            else -> Unit\n        }\n        item {\n            Row(''', 1)
+          needle3='''                        is AppRestriction.MultiSelectItem -> restriction.copy(\n                            value = if (specifyValue)\n                                multiSelectList.filter { it.selected }\n                                    .map { it.value }.toTypedArray()\n                            else null\n                        )\n                    }'''
+          s=s.replace(needle3, needle3[:-2] + '''\n                        else -> restriction\n                    }''')
+          s += '''\n\nprivate fun flattenManagedRestrictions(items: List<AppRestriction>): List<AppRestriction> =\n    items.flatMap { item ->\n        when (item) {\n            is AppRestriction.BundleItem -> flattenManagedRestrictions(item.children)\n            is AppRestriction.HiddenItem -> emptyList()\n            is AppRestriction.BundleArrayItem -> emptyList()\n            else -> listOf(item)\n        }\n    }\n'''
+          p.write_text(s)
+          PY
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK
+        run: cd OwnDroid && chmod +x gradlew && ./gradlew assembleDebug --stacktrace
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          find OwnDroid/app/build/outputs/apk -name '*.apk' -type f -print -exec cp {} out/OwnDroid-v8.2-KSP-patched.apk \;
+          test -f out/OwnDroid-v8.2-KSP-patched.apk
+          sha256sum out/OwnDroid-v8.2-KSP-patched.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OwnDroid-v8.2-KSP-patched
+          path: out/OwnDroid-v8.2-KSP-patched.apk
