@@ -1,0 +1,112 @@
+diff --git a/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationModel.kt b/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationModel.kt
+--- a/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationModel.kt
++++ b/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationModel.kt
+@@
+ package com.bintianqi.owndroid.feature.applications
+ 
++import android.os.Bundle
++
+ sealed class AppRestriction(
+@@
+     data class MultiSelectItem(
+@@
+         override fun isNull(): Boolean = value == null
+     }
++
++    data class HiddenItem(
++        override val key: String, override val title: String?, override val description: String?,
++        var value: String?
++    ) : AppRestriction(key, title, description) { override fun isNull() = value == null }
++
++    data class BundleItem(
++        override val key: String, override val title: String?, override val description: String?,
++        val children: List<AppRestriction>
++    ) : AppRestriction(key, title, description) { override fun isNull() = children.all { it.isNull() } }
++
++    data class BundleArrayItem(
++        override val key: String, override val title: String?, override val description: String?,
++        val schema: List<AppRestriction>, var value: Array<Bundle>?
++    ) : AppRestriction(key, title, description) { override fun isNull() = value == null }
+ }
+diff --git a/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationViewModel.kt b/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationViewModel.kt
+--- a/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationViewModel.kt
++++ b/app/src/main/java/com/bintianqi/owndroid/feature/applications/ManagedConfigurationViewModel.kt
+@@
+-                }?.map {
+-                    if (bundle.containsKey(it.key)) {
+-                        when (it) {
+-                            is AppRestriction.BooleanItem -> it.value = bundle.getBoolean(it.key)
+-                            is AppRestriction.StringItem -> it.value = bundle.getString(it.key)
+-                            is AppRestriction.IntItem -> it.value = bundle.getInt(it.key)
+-                            is AppRestriction.ChoiceItem -> it.value = bundle.getString(it.key)
+-                            is AppRestriction.MultiSelectItem -> it.value =
+-                                bundle.getStringArray(it.key)
+-                        }
+-                    }
+-                    it
++                }?.map { item ->
++                    applyBundleValues(item, bundle)
++                    item
+@@
+-    fun setRestriction(item: AppRestriction) {
++    fun setRestriction(item: AppRestriction) {
+         viewModelScope.launch(Dispatchers.IO) {
+             ph.safeDpmCall {
+-                val bundle = transformAppRestriction(
+-                    restrictionsState.value.filter { it.key != item.key }.plus(item)
+-                )
++                val bundle = transformAppRestriction(replaceByKey(restrictionsState.value, item))
+@@
+             RestrictionEntry.TYPE_MULTI_SELECT -> AppRestriction.MultiSelectItem(
+@@
+             )
++
++            RestrictionEntry.TYPE_NULL -> AppRestriction.HiddenItem(
++                e.key, e.title, e.description, e.selectedString
++            )
++            RestrictionEntry.TYPE_BUNDLE -> AppRestriction.BundleItem(
++                e.key, e.title, e.description,
++                e.restrictions?.mapNotNull { transformRestrictionEntry(it) } ?: emptyList()
++            )
++            RestrictionEntry.TYPE_BUNDLE_ARRAY -> AppRestriction.BundleArrayItem(
++                e.key, e.title, e.description,
++                e.restrictions?.flatMap { x -> x.restrictions?.mapNotNull { transformRestrictionEntry(it) } ?: emptyList() } ?: emptyList(),
++                null
++            )
+ 
+             else -> null
+         }
+     }
++
++    @Suppress("DEPRECATION")
++    private fun applyBundleValues(item: AppRestriction, parent: Bundle) {
++        when (item) {
++            is AppRestriction.BooleanItem -> if (parent.containsKey(item.key)) item.value = parent.getBoolean(item.key)
++            is AppRestriction.StringItem -> if (parent.containsKey(item.key)) item.value = parent.getString(item.key)
++            is AppRestriction.IntItem -> if (parent.containsKey(item.key)) item.value = parent.getInt(item.key)
++            is AppRestriction.ChoiceItem -> if (parent.containsKey(item.key)) item.value = parent.getString(item.key)
++            is AppRestriction.MultiSelectItem -> if (parent.containsKey(item.key)) item.value = parent.getStringArray(item.key)
++            is AppRestriction.HiddenItem -> if (parent.containsKey(item.key)) item.value = parent.getString(item.key)
++            is AppRestriction.BundleItem -> parent.getBundle(item.key)?.let { b -> item.children.forEach { applyBundleValues(it, b) } }
++            is AppRestriction.BundleArrayItem -> if (parent.containsKey(item.key)) item.value = parent.getParcelableArray(item.key)?.mapNotNull { it as? Bundle }?.toTypedArray()
++        }
++    }
++
++    private fun replaceByKey(list: List<AppRestriction>, item: AppRestriction): List<AppRestriction> = list.map { r ->
++        when {
++            r.key == item.key && r::class == item::class -> item
++            r is AppRestriction.BundleItem -> r.copy(children = replaceByKey(r.children, item))
++            else -> r
++        }
++    }
+@@
+                 is AppRestriction.MultiSelectItem -> r.value?.let {
+                     b.putStringArray(r.key, r.value)
+                 }
++                is AppRestriction.HiddenItem -> r.value?.let { b.putString(r.key, it) }
++                is AppRestriction.BundleItem -> {
++                    val child = transformAppRestriction(r.children)
++                    if (!child.isEmpty) b.putBundle(r.key, child)
++                }
++                is AppRestriction.BundleArrayItem -> r.value?.let { b.putParcelableArray(r.key, it) }
+             }
